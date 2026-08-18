@@ -126,6 +126,20 @@
 
   .block { margin-bottom: 2.75rem; }
 
+  .tabs {
+    display: flex; gap: 2px; margin-bottom: 2rem;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .tab {
+    background: transparent; border: none; border-bottom: 2px solid transparent;
+    color: var(--muted); font-family: var(--font-display); font-size: 15px; font-weight: 600;
+    padding: 12px 18px; cursor: pointer; margin-bottom: -1px;
+    transition: color .15s, border-color .15s; letter-spacing: -0.01em;
+  }
+  .tab:hover { color: var(--ink-soft); }
+  .tab.is-active { color: var(--gold); border-bottom-color: var(--gold); }
+  .tab-panel[hidden] { display: none; }
+
   .section-head { display: flex; align-items: baseline; gap: 12px; margin: 0 0 1.1rem; padding-left: 14px; position: relative; }
   .section-head::before {
     content: ""; position: absolute; left: 0; top: 3px; bottom: 3px; width: 2px; background: var(--gold);
@@ -304,11 +318,22 @@
 
 <div class="shell">
 
-  <div class="block" style="margin-top:0.5rem;">
-    <div class="section-head">
-      <h2>Денежные средства</h2>
-      <span class="hint">по рублям ставка риска всегда равна нулю</span>
-    </div>
+  <div class="layout">
+    <div>
+
+      <div class="tabs" role="tablist" aria-label="Разделы калькулятора">
+        <button type="button" class="tab is-active" data-tab="portfolio" onclick="switchTab('portfolio', this)">Портфель</button>
+        <button type="button" class="tab" data-tab="order" onclick="switchTab('order', this)">Заявка</button>
+        <button type="button" class="tab" data-tab="income" onclick="switchTab('income', this)">Доходы</button>
+      </div>
+
+      <div class="tab-panel is-active" id="tab-portfolio">
+
+      <div class="block" style="margin-top:0;">
+        <div class="section-head">
+          <h2>Денежные средства</h2>
+          <span class="hint">по рублям ставка риска всегда равна нулю</span>
+        </div>
     <div class="table-scroll">
       <table id="cashTable">
         <thead>
@@ -350,10 +375,7 @@
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
       Добавить валюту
     </button>
-  </div>
-
-  <div class="layout">
-    <div>
+      </div>
 
       <div class="block">
         <div class="section-head">
@@ -501,6 +523,10 @@
         </button>
       </div>
 
+      </div><!-- /tab-portfolio -->
+
+      <div class="tab-panel" id="tab-order" hidden>
+
       <div class="block" id="orderBlock">
         <div class="section-head">
           <h2>Заявка</h2>
@@ -545,6 +571,10 @@
         </button>
       </div>
 
+      </div><!-- /tab-order -->
+
+      <div class="tab-panel" id="tab-income" hidden>
+
       <div class="block" id="incomeBlock">
         <div class="section-head">
           <h2>Доходы консультанта</h2>
@@ -588,6 +618,8 @@
         </div>
         <p class="income-note" id="incomeNote"></p>
       </div>
+
+      </div><!-- /tab-income -->
 
     </div>
 
@@ -648,6 +680,14 @@
 <script>
 function fmt(n) {
   return Math.round(n).toLocaleString('ru-RU') + ' \u20bd';
+}
+function switchTab(name, btn) {
+  document.querySelectorAll('.tab-panel').forEach(function (p) {
+    p.hidden = (p.id !== 'tab-' + name);
+  });
+  document.querySelectorAll('.tab').forEach(function (t) {
+    t.classList.toggle('is-active', t.getAttribute('data-tab') === name);
+  });
 }
 function loadCpid() {
   // Демо-макет: реальной загрузки портфеля по счёту нет.
@@ -851,15 +891,15 @@ function projectFinancing(cashRows, secRows, order) {
 
   let secPart = 0, hasNegSec = false;
   if (order.rowIndex === -1 || order.rowIndex == null) {
-    // новый актив: позиция после сделки = qo
+    // новый актив: позиция после сделки = qo, оценка по цене заявки
     const dq = neg(qo);
-    if (dq > 0) { hasNegSec = true; secPart += dq * (order.curPrice || order.price) * (order.rate || 1); }
+    if (dq > 0) { hasNegSec = true; secPart += dq * order.price * (order.rate || 1); }
   } else {
     secRows.forEach(function (s, i) {
       if (i !== order.rowIndex) return;                // остальные позиции заявка не меняет
       const after = s.signedQty + qo;
       const deltaQty = neg(after) - neg(s.signedQty);  // прирост короткой позиции
-      if (deltaQty > 0) { hasNegSec = true; secPart += deltaQty * s.curPrice * s.rate; }
+      if (deltaQty > 0) { hasNegSec = true; secPart += deltaQty * order.price * s.rate; }
     });
   }
 
@@ -938,6 +978,8 @@ function executeTrade() {
   // количество знаковое: −100 + 200 = 100, 100 − 10000 = −9900
   qtyInput.value = rnd(qn, 6);
   buyInput.value = rnd(newBuy, 4);
+  // цена последней исполненной заявки становится текущей ценой позиции
+  row.querySelector('.sec-cur').value = rnd(r.orderPrice, 4);
 
   // денежное урегулирование в выбранной валюте расчёта: рублёвая стоимость → валюта расчёта
   const rubleCost = qo * r.orderPrice * rate;
@@ -1130,15 +1172,17 @@ function calc() {
   });
 
   // Скорректированная маржа = контроль по проекции НПР1 после исполнения заявки.
-  // Условие (Портфель ≥ Скорр.маржа) эквивалентно (НПР1 после сделки ≥ 0).
+  // Позиция оценивается по цене заявки (она станет текущей ценой), поэтому
+  // заниженная цена заявки не создаёт фиктивного обеспечения, а проекция точна.
   adjustedMargin = initialMargin;
   if (hasOrder && orderRowData) {
     const qOrderSigned = (orderSide === 'sell') ? -orderQty : orderQty;
     const qTotal = orderRowData.qCurrent + qOrderSigned;
-    // изменение начальной маржи (позиция переоценивается по рыночной цене)
-    const deltaIM = (Math.abs(qTotal) - Math.abs(orderRowData.qCurrent)) * orderRowData.curPrice * orderRowData.risk * orderRowData.rate;
-    // изменение стоимости портфеля (кэш по цене заявки, бумага по рыночной)
-    const deltaPV = qOrderSigned * (orderRowData.curPrice - orderPrice) * orderRowData.rate;
+    const P = orderPrice; // цена заявки становится текущей ценой позиции
+    // изменение начальной маржи (вся позиция переоценивается по цене заявки)
+    const deltaIM = (Math.abs(qTotal) * P - Math.abs(orderRowData.qCurrent) * orderRowData.curPrice) * orderRowData.risk * orderRowData.rate;
+    // изменение стоимости портфеля: переоценка имеющейся позиции с текущей цены на цену заявки
+    const deltaPV = orderRowData.qCurrent * (P - orderRowData.curPrice) * orderRowData.rate;
     adjustedMargin = initialMargin + deltaIM - deltaPV;
   }
 
